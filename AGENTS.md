@@ -1,14 +1,14 @@
 # AGENTS.md
 
-本文件为 AI 编码代理（Claude Code 等）在 backend 目录工作时的指引。
+本文件为 AI 编码代理（Claude Code 等）在本仓库工作时的指引。
 
-知识管理平台后端：FastAPI 单体（Gateway `/v1/*` + 控制台 API `/api/*`）+ 独立 scheduler 进程。设计权威源是两份飞书文档（见仓库根 README），仓库内提炼版在 [doc/](doc/README.md)——改代码前先看对应模块文档；**已拍板决策（[doc/decisions/](doc/decisions/README.md)，ADR-0001~0021）不要推翻重提**，确需变更走 doc/README.md 的 ADR 流程。
+知识管理平台后端：FastAPI 单体（Gateway `/v1/*` + 控制台 API `/api/*`）+ 独立 scheduler 进程。设计权威源是两份飞书文档（见 README.md），仓库内提炼版在 [doc/](doc/README.md)——改代码前先看对应模块文档；**已拍板决策（[doc/decisions/](doc/decisions/README.md)，ADR-0001~0021）不要推翻重提**，确需变更走 doc/README.md 的 ADR 流程。
 
 ## 常用命令
 
 ```bash
 # 依赖中间件（在仓库根目录；PG :5433 + Redis :6379 + OpenViking :1933）
-docker compose -f ../docker-compose.dev.yml up -d
+docker compose -f docker-compose.dev.yml up -d
 
 uv sync                                        # 安装依赖（含 dev 组）
 cp .env.example .env                           # 首次
