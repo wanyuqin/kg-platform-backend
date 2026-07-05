@@ -141,6 +141,16 @@ class SourceDoc(Base):
     source_url: Mapped[str | None] = mapped_column(String(1024))
     source_title: Mapped[str | None] = mapped_column(String(256))  # 原文标题；飞书=P2 文档名
     status: Mapped[str] = mapped_column(String(16), server_default=text("'active'"))
+    feishu_doc_token: Mapped[str | None] = mapped_column(String(128))
+    feishu_doc_type: Mapped[str | None] = mapped_column(String(16))
+    feishu_url: Mapped[str | None] = mapped_column(String(1024))
+    sync_status: Mapped[str] = mapped_column(String(32), server_default=text("'pending'"))
+    last_sync_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    last_sync_error: Mapped[str | None] = mapped_column(Text)
+    last_sync_error_detail: Mapped[dict | None] = mapped_column(JSONB)
+    sync_interval_sec: Mapped[int | None] = mapped_column(Integer)
+    archived_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    awaiting_auth_since: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
     created_by: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=_now)
     updated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=_now)
@@ -148,6 +158,12 @@ class SourceDoc(Base):
         UniqueConstraint("domain_code", "name"),
         CheckConstraint("source IN ('manual','upload','feishu')"),
         CheckConstraint("status IN ('active','archived')"),
+        CheckConstraint("feishu_doc_type IS NULL OR feishu_doc_type IN ('docx','wiki','doc')"),
+        CheckConstraint(
+            "sync_status IN ('pending','syncing','success','failed',"
+            "'awaiting_auth','permission_revoked','auth_timeout','archived')"
+        ),
+        CheckConstraint("sync_interval_sec IS NULL OR sync_interval_sec > 0"),
     )
 
 
@@ -201,3 +217,92 @@ class AuditLog(Base):
     version: Mapped[int | None] = mapped_column(Integer)
     latency_ms: Mapped[int] = mapped_column(Integer)
     __table_args__ = {"postgresql_partition_by": "RANGE (ts)"}
+
+
+class ReviewTask(Base):
+    """P2 审核任务（技术 3.3）；pending_review 副作用，控制台审核待办队列。"""
+
+    __tablename__ = "review_task"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    kid: Mapped[str] = mapped_column(String(64), ForeignKey("knowledge.kid"))
+    domain_code: Mapped[str] = mapped_column(String(32), ForeignKey("domain.code"))
+    task_type: Mapped[str] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(16), server_default=text("'pending'"))
+    risk_note: Mapped[str | None] = mapped_column(String(256))
+    submitter_id: Mapped[str] = mapped_column(String(64))
+    reviewer_id: Mapped[str | None] = mapped_column(String(64))
+    reject_reason: Mapped[str | None] = mapped_column(String(512))
+    feishu_card_id: Mapped[str | None] = mapped_column(String(128))
+    card_sent_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    card_expires_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    resolved_by: Mapped[str | None] = mapped_column(String(64))
+    resolved_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=_now)
+    updated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=_now)
+    __table_args__ = (
+        CheckConstraint("task_type IN ('risk','manual_fill','conflict')"),
+        CheckConstraint("status IN ('pending','approved','rejected','expired')"),
+    )
+
+
+class SyncState(Base):
+    """P2 飞书文档同步状态（技术 3.3，ADR-0015）。"""
+
+    __tablename__ = "sync_state"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    source_doc_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("source_doc.id"), unique=True)
+    domain_code: Mapped[str] = mapped_column(String(32), ForeignKey("domain.code"))
+    feishu_doc_token: Mapped[str] = mapped_column(String(128))
+    feishu_doc_type: Mapped[str] = mapped_column(String(16))
+    feishu_title: Mapped[str | None] = mapped_column(String(256))
+    feishu_url: Mapped[str | None] = mapped_column(String(1024))
+    subscription_id: Mapped[str | None] = mapped_column(String(128))
+    content_revision: Mapped[str | None] = mapped_column(String(64))
+    content_hash: Mapped[str | None] = mapped_column(CHAR(64))
+    sync_status: Mapped[str] = mapped_column(String(16), server_default=text("'registered'"))
+    last_sync_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    last_event_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    last_poll_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    next_poll_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    last_auth_check_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(String(512))
+    last_error_detail: Mapped[dict | None] = mapped_column(JSONB)
+    last_block_ids: Mapped[list | None] = mapped_column(JSONB)
+    last_sync_started_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    registered_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=_now)
+    updated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=_now)
+    __table_args__ = (
+        CheckConstraint("feishu_doc_type IN ('docx','wiki','doc')"),
+        CheckConstraint("sync_status IN ('registered','syncing','idle','error','quarantine','archived')"),
+    )
+
+
+class VikingCleanupFailed(Base):
+    """OpenViking 删除失败待重试（feishu archive purge / disappeared）。"""
+
+    __tablename__ = "viking_cleanup_failed"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    uri: Mapped[str] = mapped_column(String(512), unique=True)
+    last_error: Mapped[str] = mapped_column(Text)
+    retry_count: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    next_retry_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=_now)
+    updated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=_now)
+
+
+class FeishuSyncReceipt(Base):
+    """飞书 MQ 消费幂等收据（feishu-sync §11.2）。"""
+
+    __tablename__ = "feishu_sync_receipt"
+
+    source_doc_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("source_doc.id"), primary_key=True)
+    content_hash: Mapped[str] = mapped_column(CHAR(64), primary_key=True)
+    triggered_by: Mapped[str] = mapped_column(String(16))
+    processed_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=_now)
+    __table_args__ = (
+        CheckConstraint("triggered_by IN ('event','poll','manual','bind')"),
+    )
