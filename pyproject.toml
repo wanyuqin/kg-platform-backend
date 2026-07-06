@@ -16,6 +16,7 @@ dependencies = [
     "httpx>=0.27",
     "python-multipart>=0.0.9",
     "boto3>=1.43.40",
+    "mcp>=1.0,<2.0",
 ]
 
 [dependency-groups]
@@ -28,6 +29,9 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+markers = [
+    "live: hits real Feishu OpenAPI (KG_FEISHU_LIVE=1 and KG_LARK_* required)",
+]
 
 [tool.ruff]
 line-length = 100
